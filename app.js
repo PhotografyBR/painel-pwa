@@ -225,11 +225,65 @@
     catch (e) { return false; }
   }
 
+  /* Copiar e "Ja entraram" moram em dois lugares: no painel do Gastei (a
+     tabela da fila) e na tela inicial (30/11/2026, o painel era fundo demais).
+     Os dois chamam estas funcoes. */
+  async function copiaFila() {
+    const naFila = FILA.filter(g => !g.enviado_em);
+    const confNa = CONFS.filter(c => !c.enviado_em);
+    const pagNa = PAGOS.filter(p => !p.enviado_em);
+    if (!naFila.length && !confNa.length && !pagNa.length) return;
+    const texto = blocoDaFila(naFila, confNa, pagNa);
+    let copiou = false;
+    try { await navigator.clipboard.writeText(texto); copiou = true; } catch (e) {}
+    const agora = new Date().toISOString();
+    naFila.forEach(g => { g.enviado_em = agora; });
+    confNa.forEach(c => { c.enviado_em = agora; });
+    pagNa.forEach(p => { p.enviado_em = agora; });
+    const gravou = salvaFila() && salvaConfs() && salvaPagos();
+    aplicaFila();
+    const aviso = (copiou ? "Copiado. Cole na conversa com o Claude."
+      : "Não consegui copiar sozinho: selecione o texto abaixo e copie.") +
+      (gravou ? "" : " ATENÇÃO: não consegui guardar a fila neste aparelho — " +
+                     "não feche o app antes de colar.");
+    [["fila-texto", "fila-msg"], ["ini-fila-texto", "ini-fila-msg"]].forEach(([t, m]) => {
+      const ta = $(t), msg = $(m);
+      if (ta) { ta.value = texto; ta.hidden = false; if (!copiou && t === "ini-fila-texto") { ta.focus(); ta.select(); } }
+      if (msg) msg.textContent = aviso;
+    });
+  }
+  function jaEntraram() {
+    FILA = FILA.filter(g => !g.enviado_em);
+    CONFS = CONFS.filter(c => !c.enviado_em);
+    PAGOS = PAGOS.filter(p => !p.enviado_em);
+    salvaFila(); salvaConfs(); salvaPagos(); aplicaFila();
+  }
+
+  // a faixa da tela inicial: so aparece quando ha alguma coisa na fila
+  function pintaFilaInicio() {
+    const bloco = $("ini-fila"); if (!bloco) return;
+    const na = FILA.filter(g => !g.enviado_em).length + CONFS.filter(c => !c.enviado_em).length +
+               PAGOS.filter(p => !p.enviado_em).length;
+    const env = FILA.filter(g => g.enviado_em).length + CONFS.filter(c => c.enviado_em).length +
+                PAGOS.filter(p => p.enviado_em).length;
+    bloco.hidden = na + env === 0;
+    const bc = $("ini-copiar"), be = $("ini-entraram");
+    bc.hidden = na === 0; be.hidden = env === 0;
+    bc.textContent = "Copiar para o Claude (" + na + ")";
+    be.textContent = "Já entraram (" + env + ")";
+    $("ini-fila-txt").textContent = na
+      ? (na === 1 ? "1 item no celular ainda não foi para o Claude."
+                  : na + " itens no celular ainda não foram para o Claude.")
+      : "Já copiado. Depois que o Claude confirmar que lançou, toque em “Já entraram”.";
+    if (!na && !env) { const ta = $("ini-fila-texto"); if (ta) ta.hidden = true; }
+  }
+
   function aplicaFila() {
     // o motor le a fila inteira, enviados inclusive, ate o Caio confirmar
     GASTOS_APP = FILA.map(g => ({ ...g }));
     PAGOS_APP = PAGOS.map(p => ({ ...p }));
     calcula(); render(); renderLancar();
+    pintaFilaInicio();
     if (BARRA) textoBarra();
   }
 
@@ -349,28 +403,7 @@
       bc.type = "button"; bc.className = "primario";
       bc.id = "fila-copiar";
       bc.textContent = "Copiar para o Claude (" + (naFila.length + confNa.length + pagNa.length) + ")";
-      bc.onclick = async () => {
-        const texto = blocoDaFila(naFila, confNa, pagNa);
-        let copiou = false;
-        try { await navigator.clipboard.writeText(texto); copiou = true; } catch (e) {}
-        const agora = new Date().toISOString();
-        naFila.forEach(g => { g.enviado_em = agora; });
-        confNa.forEach(c => { c.enviado_em = agora; });
-        pagNa.forEach(p => { p.enviado_em = agora; });
-        const gravou = salvaFila() && salvaConfs() && salvaPagos();
-        aplicaFila();
-        const ta = $("fila-texto");
-        if (ta) {
-          ta.value = texto;
-          ta.hidden = false;
-          if (!copiou) { ta.focus(); ta.select(); }
-        }
-        const m = $("fila-msg");
-        if (m) m.textContent = (copiou ? "Copiado. Cole na conversa com o Claude."
-          : "Não consegui copiar sozinho: selecione o texto abaixo e copie.") +
-          (gravou ? "" : " ATENÇÃO: não consegui guardar a fila neste aparelho — " +
-                         "não feche o app antes de colar.");
-      };
+      bc.onclick = copiaFila;
       linha.appendChild(bc);
     }
     if (enviados.length || confEnv.length || pagEnv.length) {
@@ -378,12 +411,7 @@
       be.type = "button"; be.id = "fila-entraram";
       be.textContent = "Já entraram (" + (enviados.length + confEnv.length + pagEnv.length) + ")";
       be.title = "Tire da conta depois que o Claude confirmar que lançou";
-      be.onclick = () => {
-        FILA = FILA.filter(g => !g.enviado_em);
-        CONFS = CONFS.filter(c => !c.enviado_em);
-        PAGOS = PAGOS.filter(p => !p.enviado_em);
-        salvaFila(); salvaConfs(); salvaPagos(); aplicaFila();
-      };
+      be.onclick = jaEntraram;
       linha.appendChild(be);
     }
     const msg = document.createElement("span");
@@ -446,6 +474,8 @@
     leConfs();
     reaplicaConfs();
     lePagos();
+    $("ini-copiar").onclick = copiaFila;
+    $("ini-entraram").onclick = jaEntraram;
 
     // "Paguei" em fatura ou conta avulsa: fila propria, o motor nao muda
     marcaPago = function (p) {

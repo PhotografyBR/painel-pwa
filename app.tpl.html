@@ -294,6 +294,13 @@
   .vem-lista .vem-item:hover{background:#1E222A}
   .vem-lista .seta{color:var(--fraco);font-size:20px;line-height:1;flex:none}
   #ini-pagos{align-self:flex-start;color:var(--acento);text-align:left}
+  .ini-fila{background:var(--card);border-radius:16px;padding:12px 14px;display:flex;flex-direction:column;gap:10px}
+  .ini-fila[hidden]{display:none}
+  .ini-fila .acoes{margin-top:0}
+  .ini-fila button{min-height:48px;font-size:16px;border-radius:14px}
+  .ini-fila button.primario{flex:1 1 100%;font-weight:800}
+  #ini-fila-texto{width:100%;min-height:88px;font:12px/1.4 ui-monospace,Menlo,Consolas,monospace;padding:8px;
+    border:1px solid var(--linha);border-radius:8px;background:#0F1115;color:var(--txt)}
   .pago-info{display:flex;flex-direction:column;gap:4px}
   .pago-info b{font-size:17px}
   #g-pago .campos{grid-template-columns:1fr 1fr}
@@ -354,6 +361,16 @@
       <button type="button" class="link" data-abre="mes" data-sec="venc">ver todas</button></div>
     <ul class="vem-lista" id="ini-contas"></ul>
     <button type="button" class="link" id="ini-pagos" hidden></button>
+  </section>
+
+  <section class="ini-fila" id="ini-fila" aria-label="Enviar ao Claude" hidden>
+    <div class="det" id="ini-fila-txt"></div>
+    <div class="acoes">
+      <button type="button" class="primario" id="ini-copiar" hidden></button>
+      <button type="button" id="ini-entraram" hidden></button>
+    </div>
+    <span class="det" id="ini-fila-msg" role="status"></span>
+    <textarea id="ini-fila-texto" readonly hidden aria-label="Texto para colar na conversa com o Claude"></textarea>
   </section>
 
   <button id="abre-lancar" class="gastei" type="button" aria-expanded="false" aria-controls="lancar"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14"/><path d="M5 12h14"/></svg>Gastei</button>
