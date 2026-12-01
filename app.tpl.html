@@ -459,7 +459,7 @@
       <p class="det" id="sync"></p>
       <div id="naosalvo" class="alerta grave" hidden></div>
       <div class="card"><table id="confirma"><tbody></tbody></table></div>
-      <p class="nota">Marque <b>Entrou</b> quando a cobrança cair; o valor muda na fatura e
+      <p class="nota">Marque <b>Já paguei</b> (ou <b>Entrou</b>, nas entradas) quando a cobrança cair; o valor muda na fatura e
       no saldo na hora. Se veio em outro dia, cartão ou valor, corrija nos campos.
       <b>Não veio</b> tira a cobrança só deste mês — para encerrar uma assinatura de vez,
       me avise.</p>
@@ -1251,7 +1251,8 @@ function renderConfirma(){
         '</div>';
 
       const aberta = ABERTAS.has(r.desc);
-      const rotEst = est === "confirmado" ? "confirmado" : est === "cancelado" ? "não veio" : "previsto";
+      const ehEntrada = r.tipo === "entrada";
+      const rotEst = est === "confirmado" ? (ehEntrada ? "entrou" : "pago") : est === "cancelado" ? "não veio" : "previsto";
       return '<tr class="'+cls+'"><td>'+
           '<button type="button" class="linha-abre" data-linha="'+esc(r.desc)+'" aria-expanded="'+aberta+'">'+
             '<span class="txt"><b>'+esc(r.desc)+'</b>'+
@@ -1262,7 +1263,7 @@ function renderConfirma(){
           '</button>'+
           '<div class="mais"'+(aberta ? '' : ' hidden')+'>'+
             '<div class="estados">'+
-              botao("Entrou","confirmado", est==="confirmado")+
+              botao(ehEntrada ? "Entrou" : "Já paguei","confirmado", est==="confirmado")+
               botao("Ainda não","previsto", est==="previsto")+
               botao("Não veio","cancelado", est==="cancelado")+
             '</div>'+ edicao +
@@ -1287,7 +1288,8 @@ function renderConfirma(){
     if (acao === "previsto")  { gravaConfirmacao(desc, mes, null); return volta(); }
     if (acao === "cancelado") { gravaConfirmacao(desc, mes, {estado:"cancelado"}); return volta(); }
     const x = linhas.find(l => l.r.desc === desc);
-    gravaConfirmacao(desc, mes, { estado:"confirmado", data:iso(x.p.data),
+    const dEnt = x.r.tipo === "entrada" ? iso(x.p.data) : (iso(x.p.data) > hojeISO() ? hojeISO() : iso(x.p.data));
+    gravaConfirmacao(desc, mes, { estado:"confirmado", data:dEnt,
                                   conta:x.p.conta, valor:x.p.valor });
     volta();
   });
@@ -1853,7 +1855,7 @@ function pintaInicio(){
       cv.map((m, i) => {
         const cc = m.cartao ? conta(m.cartao) : null;
         const extra = m.data < hj ? "a data já passou" : (cc && cc.debito_automatico ? "débito automático" : "");
-        const acao = m.origem === "recorrencia" ? "Abrir em Contas do mês" : "Marcar como paga";
+        const acao = m.origem === "recorrencia" ? "Abrir para marcar como paga" : "Marcar como paga";
         return '<li class="toca"><button type="button" class="vem-item" data-i="'+i+'" aria-label="'+
           esc(m.desc+", "+brl(m.valor)+", dia "+fmtDM(m.data)+". "+acao)+'">'+
           '<span class="dm"><b>'+String(m.data.getDate()).padStart(2,"0")+'</b><span>'+MES3(m.data)+
