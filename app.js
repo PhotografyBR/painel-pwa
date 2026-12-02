@@ -282,6 +282,7 @@
     // o motor le a fila inteira, enviados inclusive, ate o Caio confirmar
     GASTOS_APP = FILA.map(g => ({ ...g }));
     PAGOS_APP = PAGOS.map(p => ({ ...p }));
+    CONFS_APP = CONFS.map(c => ({ ...c }));
     calcula(); render(); renderLancar();
     pintaFilaInicio();
     if (BARRA) textoBarra();
@@ -463,7 +464,8 @@
       ["renderConfirma", () => typeof renderConfirma],
       ["MEXIDAS", () => { MEXIDAS; return "ok"; }],
       ["PAGOS_APP", () => { PAGOS_APP; return "ok"; }],
-      ["marcaPago", () => typeof marcaPago]
+      ["marcaPago", () => typeof marcaPago],
+      ["CONFS_APP", () => { CONFS_APP; return "ok"; }]
     ];
     const falta = precisa.filter(([, f]) => {
       try { return f() === "undefined"; } catch (e) { return true; }
@@ -496,6 +498,9 @@
       CONFS.push({ desc, competencia: mes, conf: atual ? { ...atual } : null,
                    criado_em: new Date().toISOString(), enviado_em: null });
       if (!salvaConfs()) alert("Não consegui guardar neste aparelho. Copie para o Claude agora.");
+      // a etiqueta de Próximas ("esperando o Claude") depende da fila: redesenha
+      CONFS_APP = CONFS.map(c => ({ ...c }));
+      render();
       renderLancar();
       if (BARRA) textoBarra();
     };

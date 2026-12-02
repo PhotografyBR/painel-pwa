@@ -107,6 +107,7 @@
   .dia-neg td{background:var(--negbg)}
   .tag{display:inline-block;font-size:10px;padding:0 6px;border-radius:999px;
        border:1px solid var(--linha);color:var(--fraco);margin-left:6px;vertical-align:1px;line-height:16px}
+  .tag.pago{border-color:var(--pos);color:var(--pos)}
   .quando{width:84px;white-space:nowrap}
   .quando b{display:block;font-size:13px;font-variant-numeric:tabular-nums}
   .total td{border-top:1px solid var(--linha);font-weight:600}
@@ -605,6 +606,7 @@ function geraSerie(item, tipoOrigem){
                  conta:(cf && cf.conta) ? cf.conta : item.conta,
                  categoria:item.categoria, origem:tipoOrigem,
                  confirmado: !!cf, atrasada: atrasada && naSerie,
+                 competencia: chaveMes(d),
                  obs:item.obs||null });
       restantes--;
     }
@@ -640,6 +642,16 @@ let GASTOS_APP = [];
 
 let PAGOS_APP = [];
 const marcadoPago = m => PAGOS_APP.some(p => p.venc === iso(m.data) && p.desc === m.desc);
+
+let CONFS_APP = [];
+const naFilaConf = m => m.origem === "recorrencia" && CONFS_APP.some(c =>
+  c.desc === m.desc && c.competencia === m.competencia && c.conf && c.conf.estado === "confirmado");
+
+const jaPaga = m => m.origem === "real" || !!m.confirmado || marcadoPago(m);
+const aPagar = () => contasQueVem().filter(m => !marcadoPago(m));
+const faturaMarcada = (cc, f) => PAGOS_APP.some(p =>
+  p.venc === iso(f.vencimento) && p.desc === "Fatura "+cc.nome);
+
 function marcaPago(p){
   PAGOS_APP = PAGOS_APP.filter(x => !(x.venc === p.venc && x.desc === p.desc)).concat([p]);
   render();
@@ -860,6 +872,7 @@ function montaAlertas(){
   }
   CARTOES.filter(c=>c.debito_automatico && c.conta_debito).forEach(cc=>{
     const f = FATURAS[cc.id][0]; if(!f) return;
+    if (faturaMarcada(cc, f)) return;
     const propria = conta(cc.conta_debito); if(!propria) return;
     const falta = f.total - (propria.saldo||0);
     if (falta <= 0) return;
@@ -875,7 +888,7 @@ function montaAlertas(){
         "rotativo."});
   });
   const lim = new Date(BASE.getTime()+7*864e5);
-  const prox = CAIXA.filter(m=>m.tipo==="saida" && m.data>=BASE && m.data<=lim);
+  const prox = aPagar().filter(m => m.data<=lim);
   if (prox.length){
     const tot = prox.reduce((s,m)=>s+m.valor,0);
     A.push({grave:false, info:true, t:"Vence nos próximos 7 dias: "+brl(tot),
@@ -980,7 +993,8 @@ function render(){
           m.data.toLocaleDateString("pt-BR",{day:"2-digit",month:"2-digit"})+
           ' <span class="det">'+dsem+'</span></b><span class="det">'+quando+'</span></td><td>'+esc(m.desc)+
           (auto?'<span class="tag">débito automático</span>':'')+
-          (marcadoPago(m)?'<span class="tag">marcada como paga, esperando o Claude</span>':'')+
+          (marcadoPago(m) || naFilaConf(m) ? '<span class="tag">marcada como paga, esperando o Claude</span>'
+            : jaPaga(m) ? '<span class="tag pago">paga</span>' : '')+
           '</td><td class="r"><span class="num">'+brl(m.valor)+'</span>'+
           '<div class="det num'+(m.saldo<0?" neg":"")+'" title="saldo depois desta conta">fica '+
           brl(m.saldo)+'</div></td></tr>';
@@ -1781,7 +1795,7 @@ function semaforo(){
     det:brl(deb.total)+" no débito automático e o "+deb.contaNome+" tem "+brl(deb.saldoConta)+
         ". Transfira "+brl(deb.falta)+" até "+fmtDM(new Date(deb.quando.getTime() - 864e5))+"."};
 
-  const urg = contasQueVem().find(m => m.data <= lim && m.saldo < 0);
+  const urg = aPagar().find(m => m.data <= lim && m.saldo < 0);
   if (urg) return {AL, nivel:"vermelho",
     tit:urg.desc+" "+quandoTxt(urg.data, hj),
     det:brl(urg.valor)+" e ainda não tem dinheiro nas contas para ela: o saldo vai a "+brl(urg.saldo)+"."};
@@ -1849,7 +1863,7 @@ function pintaInicio(){
       $("ini-cartao-det").textContent = "nenhum cartão de uso geral";
     }
 
-    const cv = contasQueVem().filter(m => !marcadoPago(m)).slice(0, 3);
+    const cv = aPagar().slice(0, 3);
     CONTAS_INI = cv;
     $("ini-contas").innerHTML = !cv.length ? '<li class="vazio">Nenhuma conta a pagar à vista.</li>' :
       cv.map((m, i) => {
