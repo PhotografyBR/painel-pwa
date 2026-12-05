@@ -788,14 +788,22 @@ PRIMEIRO_NEG = CAIXA.find(m=>m.saldo < 0) || null;
 }
 
 const LIMITE_BAIXO = 500;
+function limiteUsado(c){
+  const hj = new Date(Math.max(hojeMeioDia(), BASE));
+  let u = 0;
+  (FATURAS[c.id]||[]).forEach(f => {
+    if (faturaMarcada(c, f)) return;
+    u += f.parcial || 0;
+    f.itens.forEach(i => {
+      if (i.origem === "parcela" || (i.origem !== "variavel" && i.data <= hj))
+        u += i.tipo === "entrada" ? -i.valor : i.valor;
+    });
+  });
+  return u;
+}
 function limiteLivre(c){
-  if (c.disponivel == null || !c.disponivel_em) return null;
-  const em = parse(c.disponivel_em);
-  if ((hojeMeioDia() - em) / 864e5 > 20) return null;
-  let v = c.disponivel;
-  (DADOS.lancamentos||[]).forEach(l => { if (l.conta === c.id && l.tipo !== "entrada" && l.data > c.disponivel_em) v -= l.valor; });
-  (DADOS.parcelamentos||[]).forEach(q => { if (q.conta === c.id && q.compra && q.compra > c.disponivel_em) v -= q.valor * q.restantes; });
-  return Math.round(v * 100) / 100;
+  if (c.limite == null) return null;
+  return Math.round((c.limite - limiteUsado(c) + (c.limite_ajuste || 0)) * 100) / 100;
 }
 function cartoesDoDia(dt){
   return DADOS.contas
@@ -815,8 +823,8 @@ function montaAlertas(){
     if (lv !== null && lv < LIMITE_BAIXO)
       A.push({grave:false,
         t: esc(c.nome)+": limite livre baixo, cerca de "+brl(lv),
-        c: "Último valor informado pelo banco em "+parse(c.disponivel_em).toLocaleDateString("pt-BR",{day:"2-digit",month:"2-digit"})+", menos o que foi lançado depois. "+
-           "Para compra maior, use outro cartão. Informe o limite de novo quando pagar a fatura."});
+        c: "Limite de "+brl(c.limite)+" menos faturas em aberto e parcelas futuras de compras já feitas. "+
+           "Para compra maior, use outro cartão."});
   });
 
   const confs = (DADOS.conferencias||[]).slice().sort((a,b)=>a.data<b.data?-1:1);
@@ -1097,12 +1105,13 @@ function render(){
   tc.innerHTML = '<tr><th>Cartão</th><th class="r">Próxima fatura</th></tr>'+
     CARTOES.map(cc=>{
       const f=FATURAS[cc.id][0];
-      const liv = cc.disponivel!=null ? " · livre "+brl(cc.disponivel) : "";
+      const lv=limiteLivre(cc);
+      const liv = lv!==null ? '<div class="det num">livre '+brl(lv)+' de '+brl(cc.limite)+'</div>' : "";
       return '<tr><td><b>'+esc(cc.nome)+'</b><div class="det">fecha '+cc.fecha_dia+
         ' · vence '+cc.vence_dia+(cc.debito_automatico?' · débito automático':'')+
         '</div></td><td class="r">'+(f? '<span class="num"><b>'+brl(f.total)+'</b></span>'+
         '<div class="det num">vence '+f.vencimento.toLocaleDateString("pt-BR",
-          {day:"2-digit",month:"2-digit"})+liv+'</div>' : '—')+'</td></tr>';
+          {day:"2-digit",month:"2-digit"})+'</div>' : '—')+liv+'</td></tr>';
     }).join("");
 
   const td=document.querySelector("#dividas tbody");
