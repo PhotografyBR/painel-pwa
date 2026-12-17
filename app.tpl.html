@@ -438,6 +438,12 @@
   </header>
   <div class="gaveta-corpo">
     <div class="sec sec-venc">
+      <div class="seg" id="ag-filtro" role="group" aria-label="Mostrar">
+        <button type="button" data-ag="saida" aria-pressed="true">Saídas</button>
+        <button type="button" data-ag="entrada" aria-pressed="false">Entradas</button>
+        <button type="button" data-ag="tudo" aria-pressed="false">Tudo</button>
+      </div>
+      <p class="det" id="ag-contas"></p>
       <div class="card"><table id="agenda"><tbody></tbody></table></div>
       <p class="nota">Nenhuma dessas contas dá desconto para pagar antes: pagar na data é
       sempre igual ou melhor. Em <b>débito automático</b>, o saldo precisa estar na conta
@@ -616,7 +622,8 @@ function geraSerie(item, tipoOrigem){
 }
 
 let LANC, REAIS, AJUSTE_SALDO, GASTO_VAR, CARTOES, FATURAS, CAIXA,
-    SALDO_INICIAL, PRIMEIRO_NEG;
+    SALDO_INICIAL, PRIMEIRO_NEG, AJUSTE_CONTA, SALDO_CONTA_INI;
+let AG_FILTRO = "saida";
 const OV = DADOS.orcamento_variavel;
 
 function empurra(l){
@@ -633,8 +640,10 @@ function empurra(l){
     if (!ref || l.data > ref) LANC.push(l);
   } else {
     const ref = c.saldo_em ? parse(c.saldo_em) : null;
-    if (!ref || l.data > ref || (iso(l.data) === iso(ref) && l.depoisConf))
+    if (!ref || l.data > ref || (iso(l.data) === iso(ref) && l.depoisConf)){
       AJUSTE_SALDO += (l.tipo === "entrada" ? l.valor : -l.valor);
+      AJUSTE_CONTA[l.conta] = (AJUSTE_CONTA[l.conta]||0) + (l.tipo === "entrada" ? l.valor : -l.valor);
+    }
   }
 }
 
@@ -677,7 +686,7 @@ function appParaModelo(){
 }
 
 function calcula(){
-LANC = []; AJUSTE_SALDO = 0;
+LANC = []; AJUSTE_SALDO = 0; AJUSTE_CONTA = {};
 const APP = appParaModelo();
 DADOS.recorrencias.forEach(r => geraSerie(r,"recorrencia").forEach(empurra));
 DADOS.parcelamentos.concat(APP.parc).forEach(p => geraSerie(
@@ -784,6 +793,16 @@ SALDO_INICIAL = DADOS.contas.filter(c=>c.tipo==="corrente")
 let acum = SALDO_INICIAL;
 CAIXA.forEach(m=>{ acum += (m.tipo==="entrada"? m.valor : -m.valor); m.saldo = acum; });
 
+SALDO_CONTA_INI = {};
+DADOS.contas.filter(c=>c.tipo==="corrente")
+  .forEach(c=>{ SALDO_CONTA_INI[c.id] = (c.saldo||0) + (AJUSTE_CONTA[c.id]||0); });
+const porConta = {...SALDO_CONTA_INI};
+CAIXA.forEach(m=>{
+  if (!(m.conta in porConta)) porConta[m.conta] = 0;
+  porConta[m.conta] += (m.tipo==="entrada"? m.valor : -m.valor);
+  m.saldoConta = porConta[m.conta];
+});
+
 PRIMEIRO_NEG = CAIXA.find(m=>m.saldo < 0) || null;
 }
 
@@ -815,8 +834,66 @@ function cartoesDoDia(dt){
 function hojeMeioDia(){ const n = new Date();
   return new Date(n.getFullYear(), n.getMonth(), n.getDate(), 12, 0, 0); }
 
+function transferencias(ini, dias){
+  const fim = new Date(ini.getTime() + dias*864e5);
+  const ids = DADOS.contas.filter(c=>c.tipo==="corrente").map(c=>c.id);
+  const saldoEm = (id, d) => {
+    let s = SALDO_CONTA_INI[id]||0;
+    CAIXA.forEach(m => { if (m.conta===id && m.data<=d) s = m.saldoConta; });
+    return s;
+  };
+  const piorDesde = (id, d) => {
+    let s = saldoEm(id, d);
+    CAIXA.forEach(m => { if (m.conta===id && m.data>d && m.data<=fim && m.saldoConta<s) s = m.saldoConta; });
+    return s;
+  };
+  const faltas = [];
+  ids.forEach(id => {
+    const prim = CAIXA.find(m => m.conta===id && m.tipo==="saida" && m.data>=ini &&
+                                 m.data<=fim && m.saldoConta < -0.005);
+    if (!prim) return;
+    let pior = prim.saldoConta;
+    CAIXA.forEach(m => { if (m.conta===id && m.data>=prim.data && m.data<=fim && m.saldoConta<pior) pior = m.saldoConta; });
+    const vespera = new Date(prim.data.getTime() - 864e5);
+    faltas.push({ para:id, vence:prim.data, desc:prim.desc, fica:prim.saldoConta,
+                  falta:Math.ceil(-pior*100)/100, ate: vespera < ini ? ini : vespera });
+  });
+  faltas.sort((a,b)=>a.vence-b.vence);
+  const usado = {};
+  return faltas.map(f => {
+    let de = null, livre = 0;
+    ids.filter(id => id!==f.para).forEach(id => {
+      const l = Math.min(piorDesde(id, f.ate), saldoEm(id, f.ate)) - (usado[id]||0);
+      if (l > livre){ livre = l; de = id; }
+    });
+    const valor = de ? Math.min(f.falta, Math.floor(livre*100)/100) : 0;
+    if (de) usado[de] = (usado[de]||0) + valor;
+    return {...f, de, valor, cobre: valor >= f.falta - 0.005};
+  });
+}
+
 function montaAlertas(){
   const A=[];
+
+  { const hj = hojeMeioDia(), ini = hj > BASE ? hj : BASE;
+    transferencias(ini, SEM_JANELA).forEach(t => {
+      if ((t.ate - ini)/864e5 > 7) return;
+      if (!t.de || t.valor < 1) return;
+      const nomePara = conta(t.para) ? conta(t.para).nome : t.para;
+      const nomeDe = t.de && conta(t.de) ? conta(t.de).nome : t.de;
+      const quando = t.ate.toLocaleDateString("pt-BR");
+      A.push({grave: (t.ate - ini)/864e5 <= SEM_URGENTE, tipo:"transf", quando:t.ate,
+        de:nomeDe, para:nomePara, valor:t.valor, falta:t.falta, cobre:t.cobre,
+        t: t.de && t.valor > 0
+          ? "Transferir "+brl(t.valor)+" do "+esc(nomeDe)+" para o "+esc(nomePara)+" até "+quando
+          : "Falta dinheiro no "+esc(nomePara)+" em "+t.vence.toLocaleDateString("pt-BR"),
+        c: "Em "+t.vence.toLocaleDateString("pt-BR")+" sai “"+esc(t.desc)+"” do "+esc(nomePara)+
+           ", e sem transferir essa conta fica em "+brl(t.fica)+". "+
+           (t.cobre ? "O valor cobre as contas do "+esc(nomePara)+" nos próximos "+SEM_JANELA+" dias."
+                    : t.de ? "O "+esc(nomeDe)+" só tem "+brl(t.valor)+" livre; ainda faltam "+brl(t.falta - t.valor)+"."
+                           : "Nenhuma outra conta tem dinheiro livre para cobrir.")});
+    });
+  }
 
   DADOS.contas.filter(c => c.tipo === "cartao").forEach(c => {
     const lv = limiteLivre(c);
@@ -986,10 +1063,17 @@ function render(){
   document.getElementById("alertas").innerHTML = montaAlertas().map(a=>
     '<div class="alerta'+(a.grave?' grave':'')+'"><b class="tit">'+a.t+'</b>'+a.c+'</div>').join("");
 
-  const ag = CAIXA.filter(m=>m.tipo==="saida" && m.data>=BASE).slice(0,10);
+  const agHj = hojeMeioDia() > BASE ? hojeMeioDia() : BASE;
+  const nomeC = id => conta(id) ? conta(id).nome : id;
+  { const sc = {}; Object.keys(SALDO_CONTA_INI).forEach(id => { sc[id] = SALDO_CONTA_INI[id]; });
+    CAIXA.forEach(m => { if (m.data <= agHj && m.conta in sc) sc[m.conta] = m.saldoConta; });
+    document.getElementById("ag-contas").innerHTML = "Hoje em cada conta: "+
+      Object.keys(sc).map(id => esc(nomeC(id))+' <span class="num'+(sc[id]<0?' neg':'')+'">'+brl(sc[id])+'</span>').join(" · ");
+  }
+  const ag = CAIXA.filter(m=>(AG_FILTRO==="tudo" || m.tipo===AG_FILTRO) && m.data>=BASE).slice(0,15);
   const ta = document.querySelector("#agenda tbody");
   ta.innerHTML = !ag.length
-    ? '<tr><td class="vazio">Nada a vencer no horizonte.</td></tr>'
+    ? '<tr><td class="vazio">'+(AG_FILTRO==="entrada" ? "Nenhuma entrada prevista no horizonte." : "Nada a vencer no horizonte.")+'</td></tr>'
     : '<tr><th>Data</th><th>Conta</th><th class="r">Valor</th></tr>'+
       ag.map(m=>{
         const dias = Math.round((m.data - BASE)/864e5);
@@ -1001,11 +1085,14 @@ function render(){
           m.data.toLocaleDateString("pt-BR",{day:"2-digit",month:"2-digit"})+
           ' <span class="det">'+dsem+'</span></b><span class="det">'+quando+'</span></td><td>'+esc(m.desc)+
           (auto?'<span class="tag">débito automático</span>':'')+
+          (m.certeza==="baixa"?'<span class="tag">data suposta</span>':'')+
           (marcadoPago(m) || naFilaConf(m) ? '<span class="tag">marcada como paga, esperando o Claude</span>'
             : jaPaga(m) ? '<span class="tag pago">paga</span>' : '')+
-          '</td><td class="r"><span class="num">'+brl(m.valor)+'</span>'+
-          '<div class="det num'+(m.saldo<0?" neg":"")+'" title="saldo depois desta conta">fica '+
-          brl(m.saldo)+'</div></td></tr>';
+          '</td><td class="r"><span class="num'+(m.tipo==="entrada"?' pos':'')+'">'+(m.tipo==="entrada"?"+":"")+brl(m.valor)+'</span>'+
+          '<div class="det num'+(m.saldo<0?" neg":"")+'" title="saldo total depois deste movimento">fica '+
+          brl(m.saldo)+'</div>'+
+          (m.saldoConta!==undefined ? '<div class="det num'+(m.saldoConta<0?" neg":"")+'" title="saldo da conta depois deste movimento">'+
+            esc(nomeC(m.conta))+' '+brl(m.saldoConta)+'</div>' : '')+'</td></tr>';
       }).join("");
 
   const nomeMes = MESES[mesAtual.getMonth()];
@@ -1762,6 +1849,12 @@ function renderComparar(){
   tl.innerHTML = hl || '<tr><td class="vazio">Nada previsto para este mês.</td></tr>';
 }
 
+document.getElementById("ag-filtro").addEventListener("click", ev => {
+  const b = ev.target.closest("button[data-ag]"); if (!b) return;
+  AG_FILTRO = b.dataset.ag;
+  document.querySelectorAll("#ag-filtro button").forEach(x => x.setAttribute("aria-pressed", x === b ? "true" : "false"));
+  render();
+});
 const fmtDM = d => d.toLocaleDateString("pt-BR",{day:"2-digit",month:"2-digit"});
 
 const SEM_JANELA = 30, SEM_URGENTE = 3;
@@ -1803,6 +1896,10 @@ function semaforo(){
     tit:"Fatura do "+deb.cartao+" "+quandoTxt(deb.quando, hj),
     det:brl(deb.total)+" no débito automático e o "+deb.contaNome+" tem "+brl(deb.saldoConta)+
         ". Transfira "+brl(deb.falta)+" até "+fmtDM(new Date(deb.quando.getTime() - 864e5))+"."};
+
+  const tr = AL.find(a => a.tipo === "transf" && a.cobre && a.quando <= lim);
+  if (tr) return {AL, nivel:"vermelho", alerta:tr, tit:tr.t,
+    det:"O dinheiro existe, mas está no "+tr.de+". Sem a transferência, uma conta do "+tr.para+" atrasa."};
 
   const urg = aPagar().find(m => m.data <= lim && m.saldo < 0);
   if (urg) return {AL, nivel:"vermelho",
